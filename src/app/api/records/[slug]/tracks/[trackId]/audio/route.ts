@@ -1,11 +1,24 @@
 import { getTrackAsset } from "@/data/catalog";
-import { readAudio, type AudioFormat } from "@/data/storage";
+import { streamAudio, type AudioFormat } from "@/data/storage";
 
 export const dynamic = "force-dynamic";
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const TRACK_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const FORMATS: AudioFormat[] = ["flac", "mp3"];
+
+/**
+ * The most one response carries: about 45 seconds of lossless audio.
+ *
+ * A media element asks for "the rest of the file" (`bytes=0-`) and reads it as
+ * slowly as the song plays, so an open-ended answer held a function open for
+ * the length of a track, through a connection a locked phone was free to drop.
+ * In the logs those ran past a minute and a half. A smaller piece is a request
+ * that finishes, and a 206 shorter than asked for is ordinary: every browser
+ * asks again for the next piece when it wants it. A dropped one costs eight
+ * megabytes to fetch again, not the whole song.
+ */
+const MAX_PIECE = 8 * 1024 * 1024;
 
 /**
  * One track's audio.
@@ -36,10 +49,9 @@ export async function GET(
   const asset = await getTrackAsset(slug, trackId, format);
   if (!asset) return new Response("Not found", { status: 404 });
 
-  const bytes = await readAudio(asset.blobKey);
-  if (!bytes) return new Response("Not found", { status: 404 });
-
-  const total = bytes.byteLength;
+  // The size recorded when the file was stored, so nothing has to be read to
+  // know it. Every answer below streams; none waits for the whole file.
+  const total = asset.bytes;
   const range = request.headers.get("range");
 
   const common: Record<string, string> = {
@@ -52,7 +64,10 @@ export async function GET(
   };
 
   if (!range) {
-    return new Response(bytes as unknown as BodyInit, {
+    // A plain download asks for everything and gets everything, streamed.
+    const body = await streamAudio(asset.blobKey, 0, total - 1);
+    if (!body) return new Response("Not found", { status: 404 });
+    return new Response(body, {
       status: 200,
       headers: { ...common, "content-length": String(total) },
     });
@@ -94,14 +109,15 @@ export async function GET(
     });
   }
 
-  end = Math.min(end, total - 1);
-  const slice = bytes.subarray(start, end + 1);
+  end = Math.min(end, total - 1, start + MAX_PIECE - 1);
+  const body = await streamAudio(asset.blobKey, start, end);
+  if (!body) return new Response("Not found", { status: 404 });
 
-  return new Response(slice as unknown as BodyInit, {
+  return new Response(body, {
     status: 206,
     headers: {
       ...common,
-      "content-length": String(slice.byteLength),
+      "content-length": String(end - start + 1),
       "content-range": `bytes ${start}-${end}/${total}`,
     },
   });

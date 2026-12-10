@@ -2,6 +2,8 @@ import "server-only";
 
 import { getStore } from "@netlify/blobs";
 
+import { byteWindow } from "./byteWindow";
+
 /**
  * Media storage — audio, and cover art.
  *
@@ -119,6 +121,46 @@ export function writeAudio(key: string, body: Uint8Array): Promise<void> {
 
 export function deleteAudio(key: string): Promise<void> {
   return del(AUDIO_STORE, key);
+}
+
+/**
+ * One stored track as a stream, from byte `start` to byte `end` inclusive.
+ *
+ * The listening route uses this and not `readAudio`, because reading a lossless
+ * track whole before answering is what kept the record from moving. A request
+ * for the first two bytes of a 35 MB file waited for all 35 MB to reach the
+ * function before it sent one back, and an iPhone asks for a track in several
+ * pieces. In the logs that was responses taking a minute and more, while the
+ * element waiting on the next track gave up.
+ *
+ * Streamed, the first byte goes out as soon as Blobs sends it, and nothing is
+ * held in memory on the way. A piece from the middle of a track is still
+ * reached by reading past what comes before it — see `byteWindow` — but that
+ * happens inside Netlify's network, at a speed a phone never sees.
+ */
+export async function streamAudio(
+  key: string,
+  start: number,
+  end: number,
+): Promise<ReadableStream<Uint8Array> | null> {
+  if (usingLocalStore()) {
+    const { createReadStream } = await import("node:fs");
+    const { stat } = await import("node:fs/promises");
+    const { Readable } = await import("node:stream");
+    const path = await localPath(AUDIO_STORE, key);
+    try {
+      await stat(path);
+    } catch {
+      return null;
+    }
+    return Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream<Uint8Array>;
+  }
+
+  const source = (await getStore(AUDIO_STORE).get(key, { type: "stream" })) as
+    | ReadableStream<Uint8Array>
+    | null;
+  if (!source) return null;
+  return byteWindow(source, start, end);
 }
 
 /* ── cover art ────────────────────────────────────────────────────────────── */
