@@ -94,6 +94,9 @@ export class FakeAudio extends EventTarget {
   currentTime = 0;
   duration = NaN;
   preload = "auto";
+  /** HAVE_ENOUGH_DATA unless a test says the element has run dry. */
+  readyState = 4;
+  error: { code: number } | null = null;
   private _src = "";
   private _volume = 1;
 
@@ -108,6 +111,7 @@ export class FakeAudio extends EventTarget {
   set src(v: string) {
     this._src = v;
     this.srcHistory.push(v);
+    this.error = null;
     this.ended = false;
     this.currentTime = 0;
     this.duration = NaN;
@@ -170,6 +174,13 @@ export class FakeAudio extends EventTarget {
     this.ended = true;
     this.fire("pause");
     this.fire("ended");
+  }
+
+  /** The download failed: `code` 2 is MEDIA_ERR_NETWORK. */
+  fail(code = 2) {
+    this.error = { code };
+    this.paused = true;
+    this.fire("error");
   }
 
   fire(name: string) {

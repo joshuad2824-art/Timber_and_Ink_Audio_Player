@@ -310,8 +310,12 @@ describe("superseded play requests", () => {
     FakeAudio.deferPlay = true;
     void engine.playTrack(0);
     const el = FakeAudio.all.find((e) => e.plays.length === 1)!;
-    el.plays[0].reject("NotSupportedError");
-    await flush();
+    // Fetched again twice first, in case it was the connection; then reported.
+    for (let i = 0; i < 3; i++) {
+      el.plays[i].reject("NotSupportedError");
+      await flush();
+    }
+    assert.equal(el.plays.length, 3);
     assert.equal(engine.snapshot().trouble, "unplayable");
     assert.equal(engine.snapshot().playing, false);
   });
@@ -456,12 +460,14 @@ describe("pauses from outside", () => {
     assert.equal(engine.snapshot().playing, true);
   });
 
-  test("an error on the playing track says so and stops the clock", async () => {
+  test("an error on the playing track says so and stops the clock, once fetching again has not helped", async () => {
     await engine.playTrack(0);
     const el = audible()!;
-    el.paused = true;
-    el.fire("error");
-    await flush();
+    for (let i = 0; i < 3; i++) {
+      el.paused = true;
+      el.fire("error");
+      await flush();
+    }
     assert.equal(engine.snapshot().trouble, "unplayable");
     assert.equal(engine.snapshot().playing, false);
   });
@@ -628,5 +634,115 @@ describe("a track taken out of the queue while it plays", () => {
     assert.equal(engine.snapshot().playing, false);
     assert.equal(el.paused, true);
     assert.equal(engine.snapshot().index, 1);
+  });
+});
+
+// ── a download that fails is fetched again, not given up on ───────────────
+
+describe("a track whose file does not arrive", () => {
+  test("a connection lost mid-song fetches the track again and carries on from there", async () => {
+    await engine.playTrack(0);
+    const el = sounding()!;
+    el.setDuration(200);
+    el.currentTime = 73;
+
+    el.fail(2);
+    await flush();
+
+    assert.ok(isTrack(el, "a"), "the same track, on the same element");
+    assert.equal(el.srcHistory.filter((s) => s.includes("/tracks/a/")).length, 2, "loaded again");
+    assert.equal(el.currentTime, 73, "from where it stopped, not from the top");
+    assert.equal(el.paused, false);
+    const s = engine.snapshot();
+    assert.equal(s.playing, true);
+    assert.equal(s.trouble, null);
+    assert.equal(s.index, 0);
+  });
+
+  test("a next track that fails to arrive is fetched again, with the silence still holding the page", async () => {
+    await engine.playTrack(0);
+    const track = sounding()!;
+    track.setDuration(200);
+    track.finish();
+    await flush();
+    const gap = silent()!;
+    FakeAudio.deferPlay = true;
+    gap.setDuration(3);
+    gap.finish();
+    await flush();
+    const next = FakeAudio.all.find((e) => e !== gap)!;
+
+    next.plays.at(-1)!.reject("AbortError");
+    await flush();
+
+    assert.equal(gap.paused, false, "the silence goes on while it tries again");
+    assert.ok(isTrack(next, "b"));
+    assert.equal(next.plays.length >= 2, true, "asked to play again");
+    next.plays.at(-1)!.resolve();
+    await flush();
+    assert.equal(gap.paused, true, "and stops once the track sounds");
+    assert.equal(engine.snapshot().playing, true);
+    assert.equal(engine.snapshot().index, 1);
+  });
+
+  test("a song that has run dry mid-play is fetched again; one with data in hand is left alone", async () => {
+    await engine.playTrack(0);
+    const el = sounding()!;
+    el.setDuration(200);
+    el.currentTime = 40;
+
+    el.fire("stalled");
+    await flush();
+    assert.equal(el.srcHistory.filter((s) => s.includes("/tracks/a/")).length, 1, "full buffer: nothing done");
+
+    el.readyState = 2;
+    el.fire("stalled");
+    await flush();
+    assert.equal(el.srcHistory.filter((s) => s.includes("/tracks/a/")).length, 2, "dry: fetched again");
+    assert.equal(el.currentTime, 40);
+    assert.equal(engine.snapshot().playing, true);
+  });
+
+  test("it gives up after a couple of tries and says so", async () => {
+    await engine.playTrack(0);
+    const el = sounding()!;
+    el.setDuration(200);
+    for (let i = 0; i < 3; i++) {
+      el.fail(2);
+      await flush();
+    }
+    assert.equal(engine.snapshot().trouble, "unplayable");
+    assert.equal(engine.snapshot().playing, false);
+  });
+
+  test("a new track gets its own tries", async () => {
+    await engine.playTrack(0);
+    const el = sounding()!;
+    el.fail(2);
+    await flush();
+    el.fail(2);
+    await flush();
+    await engine.playTrack(1);
+    const b = sounding()!;
+    b.fail(2);
+    await flush();
+    assert.equal(engine.snapshot().trouble, null, "track b still had tries left");
+    assert.equal(engine.snapshot().playing, true);
+  });
+
+  test("the lock screen stops counting while the track waits on its file", async () => {
+    await engine.playTrack(0);
+    const el = sounding()!;
+    el.setDuration(200);
+    await env.clock.advance(500);
+    assert.ok(env.session.positions.at(-1), "a position while playing");
+
+    el.fire("waiting");
+    await flush();
+    assert.equal(env.session.positions.at(-1), undefined, "cleared while buffering");
+
+    el.fire("playing");
+    await env.clock.advance(500);
+    assert.ok(env.session.positions.at(-1), "back once it sounds");
   });
 });

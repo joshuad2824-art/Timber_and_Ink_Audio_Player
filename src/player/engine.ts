@@ -63,6 +63,16 @@ const FADE_OUT_SECONDS = 2;
 const FADE_IN_SECONDS = 1.6;
 /** Short enough that a tap still feels immediate, long enough to kill the click. */
 const CUE_FADE_SECONDS = 0.4;
+/**
+ * How many times one track may be fetched again after its download failed.
+ *
+ * A dropped connection mid-song used to stop the record, and a failed fetch at
+ * the start of the next track stopped it there — the bar reading as paused, or
+ * as a song that would not play, until the listener started it again by hand.
+ * Doing exactly that for them is the fix. Bounded, so a file that genuinely
+ * will not play is still reported as one after a couple of honest tries.
+ */
+const MAX_REVIVES = 2;
 /** Enough of a history to cover three tracks crossing on a locked phone. */
 const DIAGNOSTIC_LIMIT = 300;
 
@@ -332,6 +342,9 @@ export class PlayerEngine {
    */
   private blessed = new WeakSet<HTMLAudioElement>();
 
+  /** How often the current track has been fetched again. See `revive`. */
+  private revives = 0;
+
   /** True once the current track's tail ramp has been started, so it is started once. */
   private fadingOut = false;
 
@@ -383,6 +396,7 @@ export class PlayerEngine {
       el.addEventListener("playing", () => this.troubleFrom(el, null), on);
       el.addEventListener("canplay", () => this.troubleFrom(el, null), on);
       el.addEventListener("error", () => this.onError(el), on);
+      el.addEventListener("stalled", () => this.onStalled(el), on);
       /* The element's own clock, which keeps running in places the page's
          timers do not. A ramp left behind by a throttled timer catches up here,
          so a fade-in can arrive late but never strand a track at silence. */
@@ -555,6 +569,7 @@ export class PlayerEngine {
 
     const restarting = i === this.index;
     this.index = i;
+    this.revives = 0;
     this.fadeRefused = null;
     this.setTrouble(null);
 
@@ -654,6 +669,10 @@ export class PlayerEngine {
         return;
       }
       this.note("play refused", name);
+      /* Anything but a refusal to start without a tap is, here, a file that
+         did not arrive: a fetch that failed or was cut off. Fetch it again,
+         with the silence still holding the page if it is. */
+      if (name !== "NotAllowedError" && this.revive(el, `play ${name}`)) return;
       this.stopKeeper();
       if (keeper && name === "NotAllowedError" && this.pair) {
         /* The other element was never started inside a tap, and this phone
@@ -780,6 +799,7 @@ export class PlayerEngine {
     this.cancelFade();
     this.cancelGap();
     this.index = i;
+    this.revives = 0;
     this.position = 0;
     this.fadingOut = false;
     this.fadeRefused = null;
@@ -1077,6 +1097,7 @@ export class PlayerEngine {
     // it fires is read as the retired track's, not as the record pausing.
     this.liveIndex = to;
     this.index = toIndex;
+    this.revives = 0;
     const old = this.els()[from];
     old.pause();
     this.releaseSource(old, from);
@@ -1130,6 +1151,7 @@ export class PlayerEngine {
 
     const el = this.live();
     this.index = to;
+    this.revives = 0;
     this.position = 0;
     this.inGap = true;
 
@@ -1448,6 +1470,8 @@ export class PlayerEngine {
       return;
     }
 
+    if (this.revive(el, `error ${el.error?.code ?? "?"}`)) return;
+
     this.troubleFrom(el, "unplayable");
     if (this.playing && el.paused) {
       this.playing = false;
@@ -1466,6 +1490,55 @@ export class PlayerEngine {
        would have been the reassuring one. */
     if (v === "buffering" && this.trouble === "unplayable") return;
     this.setTrouble(v);
+  }
+
+  /**
+   * The element has stopped receiving data. Usually that is nothing — a full
+   * buffer, a pause in a fast download — and it is left alone. It matters when
+   * the song is meant to be playing and has nothing left to play: a connection
+   * that dropped under it, which the element can sit on for good, and which is
+   * what a listener saw as a song that stopped until they started it again.
+   */
+  private onStalled(el: HTMLAudioElement) {
+    if (!this.pair || el !== this.pair[this.liveIndex] || this.inGap) return;
+    const starving = el.readyState < 3; // below HAVE_FUTURE_DATA
+    this.note("stalled", `ready=${el.readyState}`);
+    if (!starving || !this.playing || el.paused) return;
+    this.revive(el, "stalled");
+  }
+
+  /**
+   * Fetch the current track again and carry on from where it got to.
+   *
+   * What the listener did by hand to get a stuck song going — restart it — done
+   * for them, at the place it stopped rather than from the top. Only for the
+   * track that is supposed to be playing, never the silence, and only a couple
+   * of times per track: see `MAX_REVIVES`. Returns false when it will not try,
+   * so the caller reports the trouble as it always has.
+   *
+   * Setting `src` to the same address is enough to make the element start over:
+   * assigning it always reloads, whatever the value was.
+   */
+  private revive(el: HTMLAudioElement, why: string): boolean {
+    if (!this.pair || el !== this.pair[this.liveIndex]) return false;
+    if (this.inGap || !this.wantPlaying) return false;
+    const src = this.srcFor(this.index);
+    if (!src || this.loaded[this.liveIndex] !== src) return false;
+    if (this.revives >= MAX_REVIVES) return false;
+    this.revives++;
+
+    const at = Number.isFinite(el.currentTime) && el.currentTime > 0 ? el.currentTime : this.position;
+    this.position = at;
+    this.note("fetching again", `${why}, try ${this.revives}`);
+    el.src = src;
+    try {
+      el.currentTime = at;
+    } catch {
+      /* not seekable yet; it starts from the top */
+    }
+    // `start` takes the element over again, keeper and all.
+    void this.start(CUE_FADE_SECONDS);
+    return true;
   }
 
   /**
@@ -1656,7 +1729,10 @@ export class PlayerEngine {
     /* Between tracks there is no position to give. Published as zero at full
        speed, the lock screen counts it up by itself — which is how it showed
        a minute into a song that had not started. Cleared, it shows none. */
-    if (this.inGap || this.keeper) {
+    /* Nor while the track is waiting on its file. The lock screen counts on
+       its own from the last position it was given, so a stall left it running
+       through a song nobody could hear. */
+    if (this.inGap || this.keeper || this.trouble === "buffering") {
       try {
         session.setPositionState();
       } catch {
@@ -1706,6 +1782,7 @@ export class PlayerEngine {
     if (this.trouble === v) return;
     this.trouble = v;
     this.emit();
+    this.publishPosition();
   }
 
   /**
