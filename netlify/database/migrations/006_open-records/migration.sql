@@ -1,0 +1,11 @@
+-- A record can be open to anyone, with no phrase.
+--
+-- TRUE by default, so every record that exists today stays exactly as locked
+-- as it was: the owner opens one on purpose, from the editor, or not at all.
+--
+-- Kept apart from phrase_hash rather than read off it. An empty phrase has
+-- always meant "nobody gets in", and quietly turning it into "everybody gets
+-- in" would open every record whose phrase had simply not been set yet. A
+-- record that is opened keeps its phrase, so switching it back locks it again
+-- behind the phrase listeners already have.
+ALTER TABLE record ADD COLUMN needs_phrase BOOLEAN NOT NULL DEFAULT TRUE;

@@ -68,6 +68,7 @@ export async function PUT(
   if (typeof body?.intro === "string") patch.intro = body.intro.slice(0, 4000);
   if (typeof body?.published === "boolean") patch.published = body.published;
   if (typeof body?.listed === "boolean") patch.listed = body.listed;
+  if (typeof body?.needsPhrase === "boolean") patch.needsPhrase = body.needsPhrase;
   if (body?.year !== undefined) {
     const year = parseDuration(String(body.year));
     /* A year that will not parse used to be dropped on the floor: the field

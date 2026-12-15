@@ -239,7 +239,13 @@ function RecordCard({
               /* A phrase can be replaced but never read back: only its hash was
                  ever stored. The placeholder says which of the two states this
                  record is in without pretending the value is recoverable. */
-              placeholder={record.hasPhrase ? "set — type to replace" : "nobody gets in"}
+              placeholder={
+                !record.needsPhrase
+                  ? "open to anyone — not needed"
+                  : record.hasPhrase
+                    ? "set — type to replace"
+                    : "nobody gets in"
+              }
               autoComplete="off"
               onChange={(e) => setPhrase(e.target.value)}
               onBlur={async () => {
@@ -273,7 +279,9 @@ function RecordCard({
             say(
               record.published
                 ? "Back to a draft — off the site for now."
-                : "Published. It's on the site behind its phrase.",
+                : record.needsPhrase
+                  ? "Published. It's on the site behind its phrase."
+                  : "Published. It's on the site, open to anyone.",
             );
           }}
         >
