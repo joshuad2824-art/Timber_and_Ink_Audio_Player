@@ -130,10 +130,13 @@ decoded by a small reader and decoder in `src/desk/` (`mp4.ts`, `alac.ts`,
 following Apple's open-source reference decoder) to the same integers a WAV
 export would hold, so the FLAC made from it is just as exact. That is checked
 in `npm test` against fixtures made with ffmpeg, and was checked in Chrome end
-to end: ALAC in, FLAC out, decoded by ffmpeg, identical to the source WAV. An
-.m4a holding AAC is accepted too, decoded by the browser at its own sample
-rate, and the desk says once it finishes that the result is not lossless,
-because a FLAC of an AAC is only as good as the AAC.
+to end: ALAC in, FLAC out, decoded by ffmpeg, identical to the source WAV. Any
+other .m4a (AAC, or the FLAC, Opus or MP3 that converters also put in one) is
+decoded by the browser at its own sample rate. FLAC is recovered to its exact
+integers on the way, whichever way the browser scaled them; the lossy ones
+finish with "Done, from AAC, so not lossless" (naming the codec), because a FLAC
+of an AAC is only as good as the AAC. A file the browser can't decode is
+refused with the codec named.
 
 Verified end to end against the reference `flac` CLI: a 24-bit/48kHz master
 comes back bit-identical after encoding in Chromium, chunking at 3 MB,

@@ -68,8 +68,10 @@ The prototype checks phrases in the browser and prints them on screen. In produc
   browser by `src/desk/alac.ts` to the exact integers in the file, so the FLAC
   is as faithful as one made from a WAV. ALAC is a way in, not a format the
   site stores or streams: Safari already plays FLAC, and ALAC would be the
-  same bytes in a second codec. An .m4a holding AAC is accepted as well, via
-  the browser's own decoder, and the desk says it is not lossless.
+  same bytes in a second codec. Any other .m4a (AAC, FLAC, Opus, MP3) goes
+  through the browser's own decoder; FLAC is recovered exactly, the lossy ones
+  are labelled not lossless, and one the browser can't decode is refused by
+  codec name.
 - **Streaming is lossless — FLAC**, not WAV. FLAC decodes bit-identically and
   costs 58% of the bytes, so raw WAV streaming is strictly worse for the same
   result. ~10 MB/minute; a 42-minute album is ~422 MB per full play, all of it

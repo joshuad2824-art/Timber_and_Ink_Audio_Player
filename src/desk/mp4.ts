@@ -23,6 +23,8 @@ export type Mp4Audio = {
   cookie?: Uint8Array;
   channels: number;
   sampleRate: number;
+  /** The sample entry's bits per sample; meaningful for PCM-like codecs only. */
+  sampleSize: number;
   /** The media header's clock, which for audio is nearly always the sample rate. */
   timescale: number;
   /** In timescale units. */
@@ -172,6 +174,7 @@ export function parseMp4(buffer: ArrayBuffer): Mp4Audio {
   // version that decides how much more header comes before the child boxes.
   const version = view.getUint16(entry.body + 8);
   const channels = view.getUint16(entry.body + 16);
+  const sampleSize = view.getUint16(entry.body + 18);
   const sampleRate = view.getUint32(entry.body + 24) >>> 16;
   const childrenAt = entry.body + 28 + (version === 1 ? 16 : version === 2 ? 36 : 0);
 
@@ -179,6 +182,7 @@ export function parseMp4(buffer: ArrayBuffer): Mp4Audio {
     codec: entry.type,
     channels,
     sampleRate,
+    sampleSize,
     timescale,
     duration,
     packets: [],
@@ -190,6 +194,14 @@ export function parseMp4(buffer: ArrayBuffer): Mp4Audio {
     const box = find(view, bytes, childrenAt, entry.end, "alac", 28);
     if (!box) throw new Mp4Error("That Apple Lossless file is missing its setup.");
     audio.cookie = bytes.subarray(box.body + 4, box.body + 28);
+  } else if (entry.type === "fLaC") {
+    // The sample entry's bit depth is often left at 16 whatever the audio is.
+    // FLAC's own STREAMINFO, inside dfLa, is the one to believe.
+    const dfla = find(view, bytes, childrenAt, entry.end, "dfLa", 4 + 4 + 34);
+    if (dfla) {
+      const info = dfla.body + 8; // version and flags, then a block header
+      audio.sampleSize = (((bytes[info + 12] & 1) << 4) | (bytes[info + 13] >> 4)) + 1;
+    }
   } else if (entry.type === "mp4a") {
     const esds = find(view, bytes, childrenAt, entry.end, "esds", 8);
     if (esds) audio.objectType = objectTypeFromEsds(bytes, esds);
