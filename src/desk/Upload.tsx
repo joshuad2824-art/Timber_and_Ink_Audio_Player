@@ -141,14 +141,14 @@ export function Upload({
   async function read(
     file: File,
     index: number,
-  ): Promise<{ audio: PcmAudio; lossless: boolean }> {
+  ): Promise<{ audio: PcmAudio; lossless: boolean; format: string }> {
     const buffer = await file.arrayBuffer();
     const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
     if (String.fromCharCode(...head) === "RIFF") {
-      return { audio: parseWav(buffer), lossless: true };
+      return { audio: parseWav(buffer), lossless: true, format: "WAV" };
     }
     const audio = await readM4a(buffer, (p) => update(index, { ...p }));
-    return { audio, lossless: audio.lossless };
+    return { audio, lossless: audio.lossless, format: audio.format };
   }
 
   async function handle(files: File[] | FileList) {
@@ -160,7 +160,7 @@ export function Upload({
       const file = list[i];
       try {
         update(i, { stage: "Reading", ratio: 0 });
-        const { audio, lossless } = await read(file, i);
+        const { audio, lossless, format } = await read(file, i);
 
         // The track row comes first so both encodings have somewhere to land,
         // and so a failure halfway leaves a visible row rather than nothing.
@@ -189,9 +189,10 @@ export function Upload({
           stage: "Done",
           ratio: 1,
           done: true,
-          // A FLAC made from AAC is a faithful copy of something already
-          // lossy. Worth saying, once, where the owner will see it.
-          note: lossless ? undefined : "Done, from AAC, so not lossless",
+          // A FLAC made from AAC (or Opus, or MP3) is a faithful copy of
+          // something already lossy. Worth saying, once, where the owner will
+          // see it.
+          note: lossless ? undefined : `Done, from ${format}, so not lossless`,
         });
         onDone();
       } catch (e) {

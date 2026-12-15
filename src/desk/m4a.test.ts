@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { decodeAlac } from "./m4a.ts";
+import { codecName, decodeAlac, readM4a } from "./m4a.ts";
 import { parseMp4 } from "./mp4.ts";
 
 /*
@@ -77,4 +77,96 @@ test("a file cut short says so rather than returning noise", () => {
 test("a WAV handed to the M4A reader is refused plainly", () => {
   const wav = new TextEncoder().encode("RIFF\0\0\0\0WAVEfmt ").buffer as ArrayBuffer;
   assert.throws(() => decodeAlac(wav), /doesn't look like an M4A/);
+});
+
+/*
+ * Everything that isn't Apple Lossless goes to the browser's decoder. Node has
+ * no Web Audio, so these stand one in: it ignores the bytes and hands back
+ * floats made from known integers the way Chrome makes them, which for 16-bit
+ * is 1/32768 below zero and 1/32767 above it.
+ */
+function fakeBrowser(ints: Int16Array, sampleRate: number, positive: number) {
+  const floats = Float32Array.from(ints, (v) => (v > 0 ? v / positive : v / 32768));
+  (globalThis as Record<string, unknown>).OfflineAudioContext = class {
+    async decodeAudioData() {
+      return {
+        sampleRate,
+        numberOfChannels: 1,
+        length: floats.length,
+        getChannelData: () => floats,
+      };
+    }
+  };
+  return () => delete (globalThis as Record<string, unknown>).OfflineAudioContext;
+}
+
+function ramp(): Int16Array {
+  // Every 16-bit value from the bottom to the top, in steps that land on both ends.
+  const out = new Int16Array(65536 / 4 + 1);
+  for (let i = 0; i < out.length; i++) out[i] = Math.min(32767, -32768 + i * 4);
+  return out;
+}
+
+test("each codec an M4A can hold is named in words", () => {
+  assert.equal(codecName({ codec: "alac" }), "Apple Lossless");
+  assert.equal(codecName({ codec: "mp4a", objectType: 0x40 }), "AAC");
+  assert.equal(codecName({ codec: "mp4a", objectType: 0x6b }), "MP3");
+  assert.equal(codecName({ codec: "fLaC" }), "FLAC");
+  assert.equal(codecName({ codec: "Opus" }), "Opus");
+  assert.equal(codecName({ codec: "zzzz" }), '"zzzz"');
+});
+
+test("FLAC in an M4A reads its real bit depth and comes back exact through the browser", async () => {
+  const mp4 = parseMp4(fixture("mono-flac-16bit-44k.m4a"));
+  assert.equal(mp4.codec, "fLaC");
+  assert.equal(mp4.sampleSize, 16);
+
+  const ints = ramp();
+  for (const positive of [32768, 32767]) {
+    const restore = fakeBrowser(ints, 44100, positive);
+    try {
+      const audio = await readM4a(fixture("mono-flac-16bit-44k.m4a"));
+      assert.equal(audio.lossless, true);
+      assert.equal(audio.format, "FLAC");
+      assert.equal(audio.bitsPerSample, 16);
+      assert.deepEqual(Array.from(audio.samples), Array.from(ints));
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("FLAC the browser resampled is not called lossless", async () => {
+  const restore = fakeBrowser(ramp(), 48000, 32767);
+  try {
+    const audio = await readM4a(fixture("mono-flac-16bit-44k.m4a"));
+    assert.equal(audio.lossless, false);
+  } finally {
+    restore();
+  }
+});
+
+test("Opus in an M4A is decoded by the browser and marked lossy", async () => {
+  assert.equal(parseMp4(fixture("mono-opus.m4a")).codec, "Opus");
+  const restore = fakeBrowser(ramp(), 48000, 32767);
+  try {
+    const audio = await readM4a(fixture("mono-opus.m4a"));
+    assert.equal(audio.lossless, false);
+    assert.equal(audio.format, "Opus");
+  } finally {
+    restore();
+  }
+});
+
+test("an M4A the browser can't decode is refused by name", async () => {
+  (globalThis as Record<string, unknown>).OfflineAudioContext = class {
+    async decodeAudioData() {
+      throw new Error("EncodingError");
+    }
+  };
+  try {
+    await assert.rejects(readM4a(fixture("mono-opus.m4a")), /holds Opus audio, and your browser couldn't decode it/);
+  } finally {
+    delete (globalThis as Record<string, unknown>).OfflineAudioContext;
+  }
 });
