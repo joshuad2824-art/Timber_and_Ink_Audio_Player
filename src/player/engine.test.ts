@@ -260,6 +260,94 @@ describe("advancing with crossfade off", () => {
 
 // ── F2 · an older play() must not overrule a newer one ─────────────────────
 
+describe("the next track arrives early", () => {
+  test("half a minute before the end, the next file starts loading, unplayed", async () => {
+    await engine.playTrack(0);
+    const el = audible()!;
+    el.setDuration(200);
+
+    el.currentTime = 100;
+    await env.clock.advance(500);
+    assert.ok(!FakeAudio.all.some((e) => isTrack(e, "b")), "not yet, with minutes to go");
+
+    el.currentTime = 175;
+    await env.clock.advance(500);
+    const next = FakeAudio.all.find((e) => e !== el)!;
+    assert.ok(isTrack(next, "b"), "the idle element holds the next track");
+    assert.equal(next.paused, true, "and is not playing it");
+    assert.equal(next.preload, "auto");
+    assert.equal(el.paused, false, "the current song carries on");
+  });
+
+  test("the seam uses the file already loading rather than starting it again", async () => {
+    await engine.playTrack(0);
+    const el = audible()!;
+    el.setDuration(200);
+    el.currentTime = 175;
+    await env.clock.advance(500);
+    const next = FakeAudio.all.find((e) => e !== el)!;
+    const loads = next.srcHistory.filter((s) => s.includes("/tracks/b/")).length;
+
+    await crossSeam();
+
+    assert.ok(isTrack(sounding(), "b"));
+    assert.equal(sounding(), next);
+    assert.equal(
+      next.srcHistory.filter((s) => s.includes("/tracks/b/")).length,
+      loads,
+      "b was given to the element once",
+    );
+  });
+
+  test("a next track that changed meanwhile is loaded at the seam instead", async () => {
+    await engine.playTrack(0);
+    const el = audible()!;
+    el.setDuration(200);
+    el.currentTime = 175;
+    await env.clock.advance(500);
+    engine.load("shadow-harbor", [ALBUM[0], ALBUM[2]], "flac", META);
+
+    await crossSeam();
+
+    assert.ok(isTrack(sounding(), "c"), "the track that is actually next");
+  });
+
+  test("the last track of a record preloads nothing", async () => {
+    await engine.playTrack(2);
+    const el = audible()!;
+    el.setDuration(200);
+    el.currentTime = 190;
+    await env.clock.advance(500);
+    assert.ok(!FakeAudio.all.some((e) => e !== el && e.src.includes("/tracks/")));
+  });
+});
+
+describe("kept tracks", () => {
+  test("play from the encoding this device kept, and stream the rest as FLAC", async () => {
+    engine.setKept({ b: "mp3" });
+    await engine.playTrack(0);
+    assert.match(sounding()!.src, /\/tracks\/a\/audio\?format=flac$/);
+
+    await crossSeam();
+    assert.match(sounding()!.src, /\/tracks\/b\/audio\?format=mp3$/);
+  });
+
+  test("keeping the song that is playing does not interrupt it", async () => {
+    await engine.playTrack(0);
+    const el = audible()!;
+    el.setDuration(200);
+    el.currentTime = 60;
+    const before = el.srcHistory.length;
+
+    engine.setKept({ a: "mp3" });
+    await env.clock.advance(500);
+
+    assert.equal(el.srcHistory.length, before, "the file was not swapped under it");
+    assert.equal(el.paused, false);
+    assert.equal(engine.snapshot().position, 60);
+  });
+});
+
 describe("superseded play requests", () => {
   test("A rejecting after B succeeded leaves B playing and nothing marked broken", async () => {
     FakeAudio.deferPlay = true;
@@ -612,7 +700,10 @@ describe("a platform that owns the volume", () => {
     el.setDuration(200);
     el.currentTime = 197;
     await env.clock.advance(1000);
-    assert.ok(!FakeAudio.all.some((e) => isTrack(e, "b")), "nothing started early to overlap");
+    assert.ok(
+      !FakeAudio.all.some((e) => isTrack(e, "b") && !e.paused),
+      "nothing started early to overlap",
+    );
     el.finish();
     await flush();
     assert.match(el.src, /^data:audio\/wav/);
