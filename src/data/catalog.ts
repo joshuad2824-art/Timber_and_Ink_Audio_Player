@@ -32,6 +32,7 @@ type RecordRow = {
   intro: string;
   published: boolean;
   listed: boolean;
+  needs_phrase: boolean;
   cover_key: string | null;
   cover_updated_at: string | Date | null;
   track_count: string | number;
@@ -48,6 +49,7 @@ function toSummary(row: RecordRow): RecordSummary {
     totalSeconds: Number(row.total_seconds ?? 0),
     published: row.published,
     listed: row.listed,
+    needsPhrase: row.needs_phrase,
     coverUrl: coverUrl(row.slug, row.cover_key, row.cover_updated_at),
   };
 }
@@ -86,7 +88,7 @@ export async function listCatalog(): Promise<RecordSummary[]> {
 
   const rows = (await db().sql`
     SELECT r.slug, r.artist_name, r.album_title, r.year, r.intro,
-           r.published, r.listed, r.cover_key, r.cover_updated_at,
+           r.published, r.listed, r.needs_phrase, r.cover_key, r.cover_updated_at,
            COUNT(t.id) FILTER (WHERE NOT t.hidden) AS track_count,
            COALESCE(SUM(t.seconds) FILTER (WHERE NOT t.hidden), 0) AS total_seconds
       FROM record r
@@ -145,7 +147,22 @@ export async function isUnlocked(slug: string): Promise<boolean> {
  */
 async function canRead(slug: string): Promise<boolean> {
   if (await isUnlocked(slug)) return true;
+  if (await isOpenToAll(slug)) return true;
   return isAdmin();
+}
+
+/**
+ * True when the owner has opened a published record to anyone, phrase or no
+ * phrase. A draft is never open, whatever its switch says: the switch decides
+ * who may read a record on the site, and a draft is not on the site.
+ */
+async function isOpenToAll(slug: string): Promise<boolean> {
+  const rows = (await db().sql`
+    SELECT 1 FROM record
+     WHERE slug = ${slug} AND published AND NOT needs_phrase
+     LIMIT 1
+  `) as unknown as unknown[];
+  return rows.length > 0;
 }
 
 /**
@@ -164,7 +181,7 @@ export async function getUnlockedRecord(slug: string): Promise<RecordDetail | nu
 
   const rows = (await db().sql`
     SELECT r.slug, r.artist_name, r.album_title, r.year, r.intro,
-           r.published, r.listed, r.cover_key, r.cover_updated_at,
+           r.published, r.listed, r.needs_phrase, r.cover_key, r.cover_updated_at,
            COUNT(t.id) FILTER (WHERE NOT t.hidden) AS track_count,
            COALESCE(SUM(t.seconds) FILTER (WHERE NOT t.hidden), 0) AS total_seconds
       FROM record r

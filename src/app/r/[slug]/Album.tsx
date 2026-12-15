@@ -37,7 +37,9 @@ export function Album({
             <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
             All recordings
           </Link>
-          <LockItBack slug={record.slug} />
+          {/* An open record has nothing to lock: no phrase opened it, and
+              none is needed to come back. */}
+          {record.needsPhrase && <LockItBack slug={record.slug} />}
         </div>
 
         <div className={type_.signage}>{record.artistName}</div>

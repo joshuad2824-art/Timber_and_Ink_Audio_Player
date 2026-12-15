@@ -97,7 +97,7 @@ export type AdminRecord = RecordSummary & {
 export async function listAllRecords(): Promise<AdminRecord[]> {
   const rows = (await db().sql`
     SELECT r.id, r.slug, r.artist_name, r.album_title, r.year, r.intro,
-           r.published, r.listed, r.position,
+           r.published, r.listed, r.needs_phrase, r.position,
            r.cover_key, r.cover_updated_at,
            (r.phrase_hash IS NOT NULL) AS has_phrase,
            COUNT(t.id) FILTER (WHERE NOT t.hidden) AS track_count,
@@ -117,6 +117,7 @@ export async function listAllRecords(): Promise<AdminRecord[]> {
     intro: String(row.intro ?? ""),
     published: Boolean(row.published),
     listed: Boolean(row.listed),
+    needsPhrase: Boolean(row.needs_phrase),
     hasPhrase: Boolean(row.has_phrase),
     position: Number(row.position),
     trackCount: Number(row.track_count),
@@ -243,6 +244,7 @@ export type RecordPatch = {
   intro?: string;
   published?: boolean;
   listed?: boolean;
+  needsPhrase?: boolean;
   slug?: string;
 };
 
@@ -264,6 +266,9 @@ export async function patchRecord(id: string, patch: RecordPatch): Promise<void>
   }
   if (patch.listed !== undefined) {
     await db().sql`UPDATE record SET listed = ${patch.listed} WHERE id = ${id}`;
+  }
+  if (patch.needsPhrase !== undefined) {
+    await db().sql`UPDATE record SET needs_phrase = ${patch.needsPhrase} WHERE id = ${id}`;
   }
   if (patch.slug !== undefined) {
     await db().sql`UPDATE record SET slug = ${patch.slug} WHERE id = ${id}`;

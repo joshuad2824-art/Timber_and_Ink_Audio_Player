@@ -99,6 +99,15 @@ The prototype checks phrases in the browser and prints them on screen. In produc
   sleeve on the album screen only, never the catalog. The re-encode also
   strips the EXIF a phone writes, which is where the location of the room the
   photo was taken in would otherwise be.
+- **A record can be open to anyone, with no phrase.** The editor's "Open to
+  anyone, no phrase" switch, off by default (`record.needs_phrase`, TRUE unless
+  the owner flips it). The check lives in `canRead`, next to the cookie and
+  the owner bypass, so it covers the album page, the audio, the cover and the
+  formats alike; a draft stays unreachable whatever the switch says. An open
+  record keeps its phrase, so switching it back locks it behind the phrase
+  listeners already have, and an empty phrase still means "nobody gets in"
+  rather than "everybody". The catalog shows an open record as Open, and its
+  album page has no "lock it back".
 - **Like counts are real but not social.** Persisted server-side, idempotent per
   device. Nobody is shown who else liked anything.
 - **Tracks are spaced, not butted together.** With the Crossfade switch off —

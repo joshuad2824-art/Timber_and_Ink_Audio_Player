@@ -74,8 +74,12 @@ export function Editor({ record: initial }: { record: FullRecord }) {
   const standing = !record.published
     ? "A draft. Nobody can reach it, phrase or no phrase."
     : record.listed
-      ? "On the site, behind its phrase."
-      : "Published, but off the list — only a direct link finds it.";
+      ? record.needsPhrase
+        ? "On the site, behind its phrase."
+        : "On the site, open to anyone — no phrase needed."
+      : record.needsPhrase
+        ? "Published, but off the list — only a direct link finds it."
+        : "Off the list, but anyone with the direct link can listen — no phrase needed.";
 
   return (
     <section className={desk.page}>
@@ -107,7 +111,9 @@ export function Editor({ record: initial }: { record: FullRecord }) {
           </label>
           <PhraseField hasPhrase={record.hasPhrase} onCommit={(v) => put({ phrase: v })} say={say} />
           <div className={styles.note}>
-            This is what opens the record. Leaving it empty keeps everyone out.
+            {record.needsPhrase
+              ? "This is what opens the record. Leaving it empty keeps everyone out."
+              : "Not needed while it's open to anyone. It's kept, so switching that off locks the record behind the same phrase again."}
           </div>
         </div>
       </div>
@@ -140,7 +146,9 @@ export function Editor({ record: initial }: { record: FullRecord }) {
               say(
                 record.published
                   ? "Back to a draft — off the site for now."
-                  : "Published. It's on the site behind its phrase.",
+                  : record.needsPhrase
+                    ? "Published. It's on the site behind its phrase."
+                    : "Published. It's on the site, open to anyone.",
               );
             }}
           >
@@ -152,6 +160,23 @@ export function Editor({ record: initial }: { record: FullRecord }) {
               label="Listed on the site"
               checked={record.listed}
               onChange={(next) => put({ listed: next })}
+            />
+          </div>
+
+          {/* Off by default: a record is behind its phrase until the owner
+              opens it on purpose. */}
+          <div className={styles.switchRow}>
+            <Switch
+              label="Open to anyone, no phrase"
+              checked={!record.needsPhrase}
+              onChange={async (next) => {
+                await put({ needsPhrase: !next });
+                say(
+                  next
+                    ? "Open to anyone now. Nobody needs the phrase."
+                    : "Behind its phrase again.",
+                );
+              }}
             />
           </div>
 

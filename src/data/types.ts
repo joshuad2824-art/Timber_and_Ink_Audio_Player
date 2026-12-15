@@ -26,6 +26,11 @@ export type RecordSummary = {
   totalSeconds: number;
   published: boolean;
   listed: boolean;
+  /**
+   * False when the owner has opened the record to anyone: no gate, no phrase.
+   * Still subject to `published` — a draft stays unreachable either way.
+   */
+  needsPhrase: boolean;
   coverUrl?: string;
 };
 

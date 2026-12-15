@@ -38,6 +38,7 @@ export default async function CatalogPage() {
       // because those records are not in their list at all.
       if (admin && !r.published) return "Draft";
       if (admin && !r.listed) return "Unlisted";
+      if (!r.needsPhrase) return "Open";
       return (await isUnlocked(r.slug)) ? "Open" : "Locked";
     }),
   );
