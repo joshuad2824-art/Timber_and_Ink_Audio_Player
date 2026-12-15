@@ -64,6 +64,12 @@ The prototype checks phrases in the browser and prints them on screen. In produc
 
 - **Masters are WAV**, uploaded through the desk. The design spec's `0.28 MB/s`
   estimate is exactly 24-bit/48kHz stereo, so assume 24/48 unless told otherwise.
+- **Apple Lossless (.m4a) masters are accepted too**, and decoded in the
+  browser by `src/desk/alac.ts` to the exact integers in the file, so the FLAC
+  is as faithful as one made from a WAV. ALAC is a way in, not a format the
+  site stores or streams: Safari already plays FLAC, and ALAC would be the
+  same bytes in a second codec. An .m4a holding AAC is accepted as well, via
+  the browser's own decoder, and the desk says it is not lossless.
 - **Streaming is lossless — FLAC**, not WAV. FLAC decodes bit-identically and
   costs 58% of the bytes, so raw WAV streaming is strictly worse for the same
   result. ~10 MB/minute; a 42-minute album is ~422 MB per full play, all of it

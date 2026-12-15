@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { encodeFlac, encodeMp3, titleFromFilename } from "./encode";
+import { M4aError, readM4a } from "./m4a";
+import type { PcmAudio } from "./pcm";
 import { parseWav, WavError } from "./wav";
 import desk from "@/app/admin/desk.module.css";
 import styles from "./upload.module.css";
@@ -18,6 +20,8 @@ type Job = {
   ratio: number;
   error?: string;
   done?: boolean;
+  /** Said on completion when the source was already lossy. */
+  note?: string;
 };
 
 function uploadId(): string {
@@ -25,8 +29,8 @@ function uploadId(): string {
 }
 
 /**
- * Turn a WAV master into the files the site actually serves, here in the
- * browser, and send only those.
+ * Turn a master (WAV, or Apple Lossless in an .m4a) into the files the site
+ * actually serves, here in the browser, and send only those.
  *
  * The master never leaves the machine. A 42-minute 24/48 WAV is about 727 MB;
  * the FLAC and MP3 derived from it are a fraction of that, and they are the two
@@ -47,7 +51,8 @@ export function Upload({
 
   /* Two guards over the whole page, not just the drop zone.
 
-     The copy under this button says "Drop in WAV masters", and dropping one
+     The copy under this button says "Drop in WAV or Apple Lossless (M4A)
+     masters", and dropping one
      anywhere the page does not claim it makes the browser navigate away and
      open the file instead — off the desk, mid-upload, taking every job in
      flight with it. Cancelling the default everywhere means a miss does
@@ -118,14 +123,32 @@ export function Upload({
   }
 
   /**
-   * A dropped file that is actually a WAV.
+   * A dropped file that could be a master: a WAV or an M4A.
    *
    * Checked by extension rather than by type: a browser reports a .wav as
    * audio/wav, audio/x-wav, audio/wave or nothing at all depending on the
-   * platform, and the parser will say soon enough if the bytes disagree.
+   * platform, and an .m4a as audio/mp4, audio/x-m4a or nothing, and the
+   * readers will say soon enough if the bytes disagree.
    */
-  function wavsOnly(list: File[]): File[] {
-    return list.filter((file) => file.name.toLowerCase().endsWith(".wav"));
+  function mastersOnly(list: File[]): File[] {
+    return list.filter((file) => /\.(wav|m4a)$/i.test(file.name));
+  }
+
+  /**
+   * Read a master into samples. Which reader is decided by the bytes, not the
+   * name: a WAV opens with RIFF, and anything else is tried as an M4A.
+   */
+  async function read(
+    file: File,
+    index: number,
+  ): Promise<{ audio: PcmAudio; lossless: boolean }> {
+    const buffer = await file.arrayBuffer();
+    const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+    if (String.fromCharCode(...head) === "RIFF") {
+      return { audio: parseWav(buffer), lossless: true };
+    }
+    const audio = await readM4a(buffer, (p) => update(index, { ...p }));
+    return { audio, lossless: audio.lossless };
   }
 
   async function handle(files: File[] | FileList) {
@@ -137,7 +160,7 @@ export function Upload({
       const file = list[i];
       try {
         update(i, { stage: "Reading", ratio: 0 });
-        const audio = parseWav(await file.arrayBuffer());
+        const { audio, lossless } = await read(file, i);
 
         // The track row comes first so both encodings have somewhere to land,
         // and so a failure halfway leaves a visible row rather than nothing.
@@ -162,14 +185,21 @@ export function Upload({
         const mp3 = await encodeMp3(audio, (p) => update(i, { ...p }));
         await send(trackId, "mp3", mp3, audio.seconds, i);
 
-        update(i, { stage: "Done", ratio: 1, done: true });
+        update(i, {
+          stage: "Done",
+          ratio: 1,
+          done: true,
+          // A FLAC made from AAC is a faithful copy of something already
+          // lossy. Worth saying, once, where the owner will see it.
+          note: lossless ? undefined : "Done, from AAC, so not lossless",
+        });
         onDone();
       } catch (e) {
         update(i, {
           stage: "Stopped",
           ratio: 0,
           error:
-            e instanceof WavError
+            e instanceof WavError || e instanceof M4aError
               ? e.message
               : e instanceof Error
                 ? e.message
@@ -199,25 +229,25 @@ export function Upload({
         e.preventDefault();
         setOver(false);
         if (busy) return;
-        const wavs = wavsOnly(Array.from(e.dataTransfer.files));
-        if (wavs.length === 0) {
+        const masters = mastersOnly(Array.from(e.dataTransfer.files));
+        if (masters.length === 0) {
           setJobs([
             {
-              name: "That wasn't a WAV",
+              name: "That wasn't a WAV or an M4A",
               stage: "Stopped",
               ratio: 0,
-              error: "Masters come in as WAV. Nothing else is handled here.",
+              error: "Masters come in as WAV or Apple Lossless M4A. Nothing else is handled here.",
             },
           ]);
           return;
         }
-        void handle(wavs);
+        void handle(masters);
       }}
     >
       <input
         ref={input}
         type="file"
-        accept=".wav,audio/wav,audio/x-wav,audio/wave"
+        accept=".wav,.m4a,audio/wav,audio/x-wav,audio/wave,audio/mp4,audio/x-m4a,audio/m4a"
         multiple
         className={styles.fileInput}
         id="audio-files"
@@ -231,8 +261,9 @@ export function Upload({
       </label>
 
       <p className={styles.explain}>
-        Drop in WAV masters. Your browser makes the FLAC the site plays and the
-        MP3 people download — the WAV itself never leaves this machine.
+        Drop in WAV or Apple Lossless (M4A) masters. Your browser makes the FLAC
+        the site plays and the MP3 people download — the master itself never
+        leaves this machine.
       </p>
 
       {jobs.length > 0 && (
@@ -241,7 +272,8 @@ export function Upload({
             <li key={`${job.name}-${i}`} className={styles.job}>
               <span className={styles.jobName}>{job.name}</span>
               <span className={job.error ? styles.jobError : styles.jobStage}>
-                {job.error ?? (job.done ? "Done" : `${job.stage} ${Math.round(job.ratio * 100)}%`)}
+                {job.error ??
+                  (job.done ? (job.note ?? "Done") : `${job.stage} ${Math.round(job.ratio * 100)}%`)}
               </span>
               {!job.error && !job.done && (
                 <span className={styles.meter} aria-hidden="true">

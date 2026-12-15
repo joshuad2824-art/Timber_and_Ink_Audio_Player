@@ -9,16 +9,10 @@
  * in. Parsing the container is a hundred lines and leaves no room for doubt.
  */
 
-export type WavAudio = {
-  sampleRate: number;
-  channels: number;
-  bitsPerSample: number;
-  /** Interleaved samples as signed integers, at the file's own bit depth. */
-  samples: Int32Array;
-  /** Frames, i.e. samples per channel. */
-  frames: number;
-  seconds: number;
-};
+import type { PcmAudio } from "./pcm";
+
+/** What the WAV reader returns: the same shape every master is brought to. */
+export type WavAudio = PcmAudio;
 
 export class WavError extends Error {}
 
@@ -152,19 +146,4 @@ export function parseWav(buffer: ArrayBuffer): WavAudio {
     frames,
     seconds: frames / sampleRate,
   };
-}
-
-/** Down-convert to 16-bit for the MP3 encoder, which is lossy regardless. */
-export function toInt16Channels(audio: WavAudio): Int16Array[] {
-  const shift = audio.bitsPerSample - 16;
-  const out: Int16Array[] = [];
-  for (let c = 0; c < audio.channels; c++) {
-    const channel = new Int16Array(audio.frames);
-    for (let f = 0; f < audio.frames; f++) {
-      const v = audio.samples[f * audio.channels + c];
-      channel[f] = shift > 0 ? v >> shift : shift < 0 ? v << -shift : v;
-    }
-    out.push(channel);
-  }
-  return out;
 }
