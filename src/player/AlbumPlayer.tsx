@@ -84,6 +84,10 @@ export function AlbumPlayer({
     });
   }, [engine, slug, queue, artistName, albumTitle, coverUrl]);
 
+  // A kept track plays from the copy on this device, in whichever encoding the
+  // device kept it. Set after `load`, which is what fixes the record.
+  useEffect(() => engine.setKept(offline.kept), [engine, offline.kept]);
+
   const currentId = queue[state.index]?.id;
 
   return (

@@ -81,6 +81,8 @@ The prototype checks phrases in the browser and prints them on screen. In produc
   Safari will usually refuse or evict that. Desktop and Android keep lossless;
   an iPhone quietly gets the MP3 rather than a bookmark that lies. The
   `N of M tracks are on this device.` line reads the real Cache API either way.
+  A kept track plays in the encoding the device kept it in; everything else
+  streams as FLAC.
 - **Downloads are MP3**, 320 kbps.
 - **Transcoding happens in the owner's browser.** A dropped WAV is turned into
   FLAC and MP3 locally and only those upload, in 3 MB chunks. Netlify caps a
@@ -109,8 +111,10 @@ The prototype checks phrases in the browser and prints them on screen. In produc
   silence rather than snapping back to zero.
 
   The silence is *played*, not waited out: three seconds of silent WAV, and
-  the next track starts on that clip's `ended`. Meanwhile the next file loads
-  on the other element, and at the handover the silence loops on until the
+  the next track starts on that clip's `ended`. The next file starts loading
+  on the other element half a minute before the current one ends (three
+  seconds of silence alone was not always time enough to wake the function and
+  bring in the opening of a FLAC), and at the handover the silence loops on until the
   track is actually sounding. A locked iPhone suspends a page the moment
   nothing is playing — first a `setTimeout` gap, then a gap spent fetching a
   FLAC through a function that reads the whole blob before its first byte —

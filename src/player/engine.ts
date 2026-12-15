@@ -61,6 +61,14 @@ const GAP_SECONDS = 3;
 const FADE_OUT_SECONDS = 2;
 /** The head of the next one, ramped up once the silence is over. */
 const FADE_IN_SECONDS = 1.6;
+/**
+ * How long before a track ends the next one starts arriving on the other
+ * element. The silence alone gave it three seconds, and three seconds was not
+ * always enough to wake the function and bring in the opening of a FLAC: the
+ * next song sat silent until it got there. Half a minute is ample on a phone
+ * signal and still a small fraction of a song spent holding two files.
+ */
+const PRELOAD_SECONDS = 30;
 /** Short enough that a tap still feels immediate, long enough to kill the click. */
 const CUE_FADE_SECONDS = 0.4;
 /**
@@ -238,6 +246,13 @@ export class PlayerEngine {
   private tracks: Track[] = [];
   private slug = "";
   private format: "flac" | "mp3" = "flac";
+  /**
+   * Tracks this device holds, and in which encoding. A kept track plays from
+   * the copy on the device, whatever `format` says: an iPhone keeps the MP3,
+   * and asking for the FLAC of a track the phone holds as an MP3 went to the
+   * network, which is no answer at all on a plane.
+   */
+  private kept: Record<string, "flac" | "mp3"> = {};
 
   private index = 0;
   /** Confirmed: the element said yes. Not merely asked. */
@@ -436,6 +451,14 @@ export class PlayerEngine {
     if (this.volumeControl !== before) this.emit();
   }
 
+  /**
+   * Which tracks this device holds, and in which encoding — re-read from the
+   * cache by the page whenever it changes. Nothing playing is interrupted.
+   */
+  setKept(kept: Record<string, "flac" | "mp3">) {
+    this.kept = { ...kept };
+  }
+
   load(slug: string, tracks: Track[], format: "flac" | "mp3", meta: RecordMeta) {
     const changed = this.slug !== slug || this.format !== format;
     const hadRecord = this.slug !== "";
@@ -533,12 +556,27 @@ export class PlayerEngine {
   private srcFor(i: number): string {
     const track = this.tracks[i];
     if (!track) return "";
-    return `/api/records/${this.slug}/tracks/${track.id}/audio?format=${this.format}`;
+    const format = this.kept[track.id] ?? this.format;
+    return `/api/records/${this.slug}/tracks/${track.id}/audio?format=${format}`;
+  }
+
+  /**
+   * True when `slot` holds track `i` in either encoding.
+   *
+   * Keeping or dropping a track changes the address `srcFor` gives it, and a
+   * song that is already playing is still that song: it carries on from the
+   * file it started with, and only the next start picks up the new one.
+   */
+  private holdsTrack(slot: 0 | 1, i: number): boolean {
+    const track = this.tracks[i];
+    const src = this.loaded[slot];
+    if (!track || !src) return false;
+    return src.startsWith(`/api/records/${this.slug}/tracks/${track.id}/audio?`);
   }
 
   /** True when the live element holds the current track, and not the silence. */
   private holdsCurrent(): boolean {
-    return this.pair !== null && this.loaded[this.liveIndex] === this.srcFor(this.index);
+    return this.pair !== null && this.holdsTrack(this.liveIndex, this.index);
   }
 
   /**
@@ -997,6 +1035,8 @@ export class PlayerEngine {
 
     const remaining = duration - this.position;
 
+    if (remaining <= PRELOAD_SECONDS) this.preloadNext();
+
     if (this.crossfading()) {
       const cf = CROSSFADE_SECONDS;
       if (
@@ -1045,8 +1085,10 @@ export class PlayerEngine {
     this.pendingFade = token;
 
     const src = this.srcFor(to);
-    el.src = src;
-    this.loaded[idle] = src;
+    if (this.loaded[idle] !== src) {
+      el.src = src;
+      this.loaded[idle] = src;
+    }
     el.currentTime = 0;
     el.volume = 0;
     this.note("crossfade requested");
@@ -1129,6 +1171,32 @@ export class PlayerEngine {
   }
 
   // ── the gap between tracks ────────────────────────────────────────────────
+
+  /**
+   * Start the next track arriving on the idle element, ahead of the seam.
+   *
+   * Only a head start: nothing is played here, and `beginGap`, `endGap` and
+   * `beginFade` all check what the idle element already holds before giving it
+   * a file, so a track fetched now is the one they use. If the next track
+   * changes in the meantime — shuffle switched on, a track hidden — they see
+   * the mismatch and load the right one, exactly as before.
+   *
+   * The idle element is left alone while anything else owns it: a crossfade in
+   * flight, or the silence still holding a handover open.
+   */
+  private preloadNext() {
+    if (!this.pair || this.fade || this.pendingFade !== null || this.keeper) return;
+    const to = this.advanceTarget();
+    if (to < 0) return;
+    const slot = (1 - this.liveIndex) as 0 | 1;
+    const src = this.srcFor(to);
+    if (!src || this.loaded[slot] === src) return;
+    const next = this.pair[slot];
+    next.preload = "auto";
+    next.src = src;
+    this.loaded[slot] = src;
+    this.note("preloading", `#${to + 1}`);
+  }
 
   /**
    * Three seconds of silence, then the next track fades in.
@@ -1522,8 +1590,8 @@ export class PlayerEngine {
   private revive(el: HTMLAudioElement, why: string): boolean {
     if (!this.pair || el !== this.pair[this.liveIndex]) return false;
     if (this.inGap || !this.wantPlaying) return false;
+    if (!this.holdsTrack(this.liveIndex, this.index)) return false;
     const src = this.srcFor(this.index);
-    if (!src || this.loaded[this.liveIndex] !== src) return false;
     if (this.revives >= MAX_REVIVES) return false;
     this.revives++;
 
