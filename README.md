@@ -74,7 +74,7 @@ Milestone 5 of six, complete apart from the download links. See
       Session.
 - [x] **4 — The desk.** Auth, record CRUD, reorder, publish/listed flags,
       phrase editing, the record editor, site text with autosave, the admin bar,
-      and WAV upload with in-browser FLAC/MP3 encoding.
+      and WAV or Apple Lossless (M4A) upload with in-browser FLAC/MP3 encoding.
 - [x] **5 — Offline.** Service worker, manifest, home-screen icons, the
       "Keep it on your device" panel, a bookmark on every track row, and a
       count read from the real Cache API. Cover art upload too. Still to come:
@@ -124,6 +124,16 @@ encoder, not ffmpeg.wasm — which is 64 MB unpacked for two codecs out of
 several hundred. The WAV is parsed directly rather than decoded through Web
 Audio, which can resample and hands back floats; lossless has to mean the
 samples in the file, not a round trip through a format it was never in.
+
+Masters can also arrive as **.m4a**. Apple Lossless (ALAC) inside one is
+decoded by a small reader and decoder in `src/desk/` (`mp4.ts`, `alac.ts`,
+following Apple's open-source reference decoder) to the same integers a WAV
+export would hold, so the FLAC made from it is just as exact. That is checked
+in `npm test` against fixtures made with ffmpeg, and was checked in Chrome end
+to end: ALAC in, FLAC out, decoded by ffmpeg, identical to the source WAV. An
+.m4a holding AAC is accepted too, decoded by the browser at its own sample
+rate, and the desk says once it finishes that the result is not lossless,
+because a FLAC of an AAC is only as good as the AAC.
 
 Verified end to end against the reference `flac` CLI: a 24-bit/48kHz master
 comes back bit-identical after encoding in Chromium, chunking at 3 MB,

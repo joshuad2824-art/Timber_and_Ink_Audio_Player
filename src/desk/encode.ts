@@ -1,8 +1,8 @@
-import type { WavAudio } from "./wav";
-import { toInt16Channels } from "./wav";
+import type { PcmAudio } from "./pcm";
+import { toInt16Channels } from "./pcm";
 
 /**
- * Deriving FLAC and MP3 from a WAV master, in the owner's own browser.
+ * Deriving FLAC and MP3 from a master (WAV or Apple Lossless), in the owner's own browser.
  *
  * This runs here rather than on a server for two reasons that both come from
  * the same place: a 42-minute 24/48 master is about 727 MB, and a Netlify
@@ -91,7 +91,7 @@ async function loadFlac(): Promise<FlacModule> {
  * correctness.
  */
 export async function encodeFlac(
-  audio: WavAudio,
+  audio: PcmAudio,
   onProgress?: (p: EncodeProgress) => void,
 ): Promise<Uint8Array> {
   const Flac = await loadFlac();
@@ -185,7 +185,7 @@ export async function encodeFlac(
  * playing anywhere matters more than the last few dB.
  */
 export async function encodeMp3(
-  audio: WavAudio,
+  audio: PcmAudio,
   onProgress?: (p: EncodeProgress) => void,
 ): Promise<Uint8Array> {
   const { Mp3Encoder } = await import("@breezystack/lamejs");
